@@ -2,23 +2,40 @@
   "schemaVersion": 1,
   "id": "roxy-skin",
   "name": "Roxy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "apiVersion": 1,
   "minAndroidSdk": 24,
   "minAppVersion": "2026.11.14",
   "entryClass": "io.github.fyrewyre.roxyskin.RoxySkinPlugin",
-  "description": "Roxy's animated avatar as a Voice Satellite skin. Plays a video clip for each voice state.",
+  "description": "Roxy's animated avatar: a Voice Satellite skin that plays a clip for each voice state, and a screensaver that plays her idle clips.",
   "author": "Fyrewyre",
   "license": "Apache-2.0",
-  "capabilities": ["overlay", "host.read", "voice.skin", "voice.text"],
+  "capabilities": [
+    "overlay",
+    "host.read",
+    "voice.skin",
+    "voice.text",
+    "screensaver"
+  ],
   "settings": [
     {
       "key": "clipUrl",
       "type": "string",
       "title": "Clip folder URL",
-      "default": "http://192.168.0.187:8123/local/roxy/",
+      "default": "http://192.168.0.187/local/roxy/",
       "group": "Clips",
-      "description": "Folder holding idle.mp4, listening.mp4, thinking.mp4 and speaking.mp4."
+      "description": "Folder holding the clips: idle.mp4 (or idle1.mp4, idle2.mp4...), listening.mp4, thinking.mp4 and speaking.mp4."
+    },
+    {
+      "key": "idleCount",
+      "type": "number",
+      "title": "Number of idle clips",
+      "default": 1,
+      "min": 1,
+      "max": 99,
+      "step": 1,
+      "group": "Clips",
+      "description": "1 loops idle.mp4. More plays idle1.mp4, idle2.mp4 and so on in random order."
     },
     {
       "key": "showCaptions",
@@ -29,6 +46,8 @@
     }
   ],
   "groups": [
-    { "title": "Clips" }
+    {
+      "title": "Clips"
+    }
   ]
 }

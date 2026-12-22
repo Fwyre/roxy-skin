@@ -1,4 +1,4 @@
-# Roxy voice skin for Kiosk Satellite (test version)
+# Roxy for Kiosk Satellite
 
 Shows Roxy's avatar while you talk to the assistant. Each Voice Satellite state plays a looping clip:
 
@@ -9,7 +9,11 @@ Shows Roxy's avatar while you talk to the assistant. Each Voice Satellite state 
 | Thinking | `thinking.mp4` |
 | Speaking | `speaking.mp4` |
 
-Clips are streamed from the **Clip folder URL** setting, by default `http://192.168.0.187:8123/local/roxy/` (Home Assistant's `config/www/roxy/` folder). Use H.264 MP4s. Their sound is muted.
+**Screensaver:** pick **Roxy (Roxy)** in **Screensaver > Screensaver mode** and she plays her idle clips while the kiosk is idle.
+
+**Several idle clips:** set **Number of idle clips** to how many you have and name them `idle1.mp4`, `idle2.mp4` and so on. They play in random order, never the same one twice running. Clips crossfade into each other.
+
+Clips are streamed from the **Clip folder URL** setting, by default `http://192.168.0.187/local/roxy/` (Home Assistant's `config/www/roxy/` folder). Use H.264 MP4s. Their sound is muted.
 
 ## Build
 

@@ -10,10 +10,14 @@ import android.view.Gravity;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 import me.jxl.kiosk.plugins.KioskPlugin;
 import me.jxl.kiosk.plugins.KsTheme;
 import me.jxl.kiosk.plugins.OverlayFactory;
@@ -21,14 +25,22 @@ import me.jxl.kiosk.plugins.OverlaySpec;
 import me.jxl.kiosk.plugins.PluginHost;
 
 /**
- * Roxy voice skin, test version. While picked as the Voice Satellite skin it
- * draws the turn as a looping video clip for each state:
- * idle.mp4, listening.mp4, thinking.mp4 and speaking.mp4, streamed from the
- * Clip folder URL (by default Home Assistant's /local/roxy/ folder).
+ * Roxy for Kiosk Satellite.
+ *
+ * Voice skin: while picked as the Voice Satellite skin it draws each turn as
+ * a video clip for the state: idle, listening, thinking or speaking.
+ *
+ * Screensaver: "Roxy" in Screensaver mode plays her idle clips.
+ *
+ * Idle clips: with "Number of idle clips" at 1 it loops idle.mp4. Above 1 it
+ * plays idle1.mp4, idle2.mp4 ... in random order, never the same one twice
+ * running. Clips crossfade into each other.
  */
 public final class RoxySkinPlugin implements KioskPlugin {
     static final String KEY = "roxy";
-    static final String DEFAULT_URL = "http://192.168.0.187:8123/local/roxy/";
+    static final String SCREENSAVER_KEY = "roxy";
+    static final String DEFAULT_URL = "http://192.168.0.187/local/roxy/";
+    static final int FADE_MS = 350;
     /** Followed only while the skin is picked. voice.skin is followed all along. */
     static final String[] EVENTS = {"voice.overlay", "voice.state", "voice.text"};
 
@@ -43,10 +55,13 @@ public final class RoxySkinPlugin implements KioskPlugin {
 
     private volatile String clipUrl = DEFAULT_URL;
     private volatile boolean captions = true;
+    private volatile int idleCount = 1;
     private volatile String state = "idle";
     private volatile String answer = "";
-    /** The showing view. Touched on the main thread only, read anywhere. */
-    private volatile RoxyView view;
+    /** The voice skin's view, if showing. */
+    private volatile ClipView skinView;
+    /** Screensaver views on screen. */
+    private final Set<ClipView> screensaverViews = new CopyOnWriteArraySet<>();
 
     public RoxySkinPlugin() {}
 
@@ -54,6 +69,11 @@ public final class RoxySkinPlugin implements KioskPlugin {
         this.host = host;
         int current = ++generation;
         configure(settings);
+        try {
+            host.publishScreensaverView(SCREENSAVER_KEY, "Roxy", new ScreensaverFactory());
+        } catch (UnsupportedOperationException | LinkageError olderHost) {
+            report("This Kiosk Satellite has no plugin screensavers. The voice skin still works.", false);
+        }
         try {
             host.subscribe("voice.skin");
         } catch (IllegalArgumentException | UnsupportedOperationException olderHost) {
@@ -75,7 +95,7 @@ public final class RoxySkinPlugin implements KioskPlugin {
         } catch (UnsupportedOperationException olderHost) {
             // The voice.skin event alone still brings the skin up.
         }
-        report("Ready. Pick Roxy under Voice Satellite > Appearance > Skin.", false);
+        report("Ready. Pick Roxy as the voice skin and in Screensaver mode.", false);
     }
 
     @Override public void configure(Map<String, Object> settings) {
@@ -84,8 +104,11 @@ public final class RoxySkinPlugin implements KioskPlugin {
         if (!next.endsWith("/")) next += "/";
         clipUrl = next;
         captions = !Boolean.FALSE.equals(settings.get("showCaptions"));
-        RoxyView current = view;
-        if (current != null) current.post(current::reload);
+        Object count = settings.get("idleCount");
+        idleCount = count instanceof Number ? Math.max(1, Math.min(99, ((Number) count).intValue())) : 1;
+        ClipView skin = skinView;
+        if (skin != null) skin.post(skin::restart);
+        for (ClipView v : screensaverViews) v.post(v::restart);
     }
 
     @Override public void execute(String command, Map<String, Object> arguments) {}
@@ -104,8 +127,8 @@ public final class RoxySkinPlugin implements KioskPlugin {
         } else if ("ks.voice.text".equals(event)) {
             Object a = payload.get("answer");
             answer = a instanceof String ? (String) a : "";
-            RoxyView current = view;
-            if (current != null) current.post(current::caption);
+            ClipView skin = skinView;
+            if (skin != null) skin.post(skin::caption);
             return;
         } else {
             return;
@@ -126,8 +149,8 @@ public final class RoxySkinPlugin implements KioskPlugin {
 
     private void setState(String next) {
         state = next == null ? "idle" : next;
-        RoxyView current = view;
-        if (current != null) current.post(current::reload);
+        ClipView skin = skinView;
+        if (skin != null) skin.post(skin::reload);
     }
 
     private void follow() {
@@ -159,10 +182,10 @@ public final class RoxySkinPlugin implements KioskPlugin {
             } catch (LinkageError olderHost) {
                 // Older releases draw the dashboard under the skin.
             }
-            host.showOverlay(KEY, spec, new Skin(false));
+            host.showOverlay(KEY, spec, new SkinFactory(false));
         } else {
             host.showOverlay(KEY, OverlaySpec.at(OverlaySpec.BOTTOM).inset(24).onTop(true).touchable(false).closeOnBack(false)
-                    .enter(OverlaySpec.FADE).exit(OverlaySpec.FADE).transitionDuration(250), new Skin(true));
+                    .enter(OverlaySpec.FADE).exit(OverlaySpec.FADE).transitionDuration(250), new SkinFactory(true));
         }
     }
 
@@ -176,7 +199,7 @@ public final class RoxySkinPlugin implements KioskPlugin {
         }
     }
 
-    /** Which clip plays for a voice state. */
+    /** Which clip group plays for a voice state. */
     static String clipFor(String state) {
         if ("listening".equals(state)) return "listening";
         if ("processing".equals(state)) return "thinking";
@@ -184,44 +207,71 @@ public final class RoxySkinPlugin implements KioskPlugin {
         return "idle";
     }
 
-    private final class Skin implements OverlayFactory {
+    private final class SkinFactory implements OverlayFactory {
         private final boolean docked;
 
-        Skin(boolean docked) { this.docked = docked; }
+        SkinFactory(boolean docked) { this.docked = docked; }
 
         @Override public View create(Context context, KsTheme theme) {
-            RoxyView v = new RoxyView(context, theme, docked);
-            view = v;
+            ClipView v = new ClipView(context, theme, true, docked);
+            skinView = v;
             return v;
         }
 
         @Override public void onDestroy(View destroyed) {
-            ((RoxyView) destroyed).release();
-            if (view == destroyed) view = null;
+            ((ClipView) destroyed).release();
+            if (skinView == destroyed) skinView = null;
         }
     }
 
-    /** A video of Roxy, cropped to fill, with her answer as a subtitle along the bottom. */
-    private final class RoxyView extends FrameLayout implements TextureView.SurfaceTextureListener {
-        private final TextureView video;
-        private final TextView subtitle;
-        private MediaPlayer player;
-        private Surface surface;
-        private String playing;
-        private int videoWidth;
-        private int videoHeight;
+    private final class ScreensaverFactory implements OverlayFactory {
+        @Override public View create(Context context, KsTheme theme) {
+            ClipView v = new ClipView(context, theme, false, false);
+            screensaverViews.add(v);
+            return v;
+        }
 
-        RoxyView(Context context, KsTheme theme, boolean docked) {
+        @Override public void onDestroy(View destroyed) {
+            ((ClipView) destroyed).release();
+            screensaverViews.remove(destroyed);
+        }
+    }
+
+    /**
+     * Two stacked video layers. The next clip loads into the hidden layer and
+     * fades in over the showing one once its first frame is drawn, so there is
+     * no black flash between clips. Runs on the main thread.
+     */
+    private final class ClipView extends FrameLayout {
+        private final boolean skin;
+        private final Layer[] layers = new Layer[2];
+        private final TextView subtitle;
+        private final Random random = new Random();
+        /** The layer showing. */
+        private int front = 0;
+        /** The clip group playing: idle, listening, thinking or speaking. Null for none. */
+        private String group;
+        private int lastIdle;
+        private boolean visible = true;
+
+        ClipView(Context context, KsTheme theme, boolean skin, boolean docked) {
             super(context);
+            this.skin = skin;
             setBackgroundColor(Color.BLACK);
-            video = new TextureView(context);
-            video.setSurfaceTextureListener(this);
+            ViewGroup holder = this;
             if (docked) {
                 // A small portrait window at the bottom, leaving the dashboard usable.
-                addView(video, new FrameLayout.LayoutParams(theme.px(200), theme.px(300)));
-                subtitle = null;
-            } else {
-                addView(video, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                FrameLayout box = new FrameLayout(context);
+                box.setBackgroundColor(Color.BLACK);
+                addView(box, new FrameLayout.LayoutParams(theme.px(200), theme.px(300)));
+                holder = box;
+            }
+            for (int i = 0; i < 2; i++) {
+                layers[i] = new Layer(context);
+                holder.addView(layers[i].view, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            }
+            layers[1].view.setAlpha(0f);
+            if (skin && !docked) {
                 subtitle = new TextView(context);
                 subtitle.setTextColor(Color.WHITE);
                 subtitle.setTextSize(26);
@@ -231,7 +281,10 @@ public final class RoxySkinPlugin implements KioskPlugin {
                 subtitle.setPadding(pad, pad, pad, theme.px(64));
                 addView(subtitle, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
                 caption();
+            } else {
+                subtitle = null;
             }
+            post(this::reload);
         }
 
         void caption() {
@@ -241,75 +294,190 @@ public final class RoxySkinPlugin implements KioskPlugin {
             subtitle.setVisibility(text.isEmpty() ? GONE : VISIBLE);
         }
 
-        /** Plays the clip for the current state, unless it already is. */
+        /** Starts again from scratch, after a settings change. */
+        void restart() {
+            group = null;
+            reload();
+        }
+
+        /** Plays the clip group for the current state, unless it already is. */
         void reload() {
-            String name = clipFor(state);
-            if (surface == null || name.equals(playing)) return;
-            playing = name;
+            if (!visible) return;
+            String want = skin ? clipFor(state) : "idle";
+            if (want.equals(group)) return;
+            if ("idle".equals(want)) {
+                playIdle();
+            } else {
+                group = want;
+                play(want, true);
+            }
+        }
+
+        /** One idle clip loops, or several play in random order, never the same twice running. */
+        private void playIdle() {
+            group = "idle";
+            int count = idleCount;
+            if (count <= 1) {
+                play("idle", true);
+                return;
+            }
+            int pick;
+            do {
+                pick = 1 + random.nextInt(count);
+            } while (pick == lastIdle);
+            lastIdle = pick;
+            play("idle" + pick, false);
+        }
+
+        private void play(String name, boolean loop) {
+            int backIndex = 1 - front;
+            Layer back = layers[backIndex];
+            back.pending = null;
+            if (back.surface == null) {
+                // The layer has no surface yet: play once it does.
+                back.pending = () -> play(name, loop);
+                return;
+            }
+            back.releasePlayer();
             String url = clipUrl + name + ".mp4";
-            MediaPlayer old = player;
-            player = null;
-            if (old != null) old.release();
-            MediaPlayer next = new MediaPlayer();
+            MediaPlayer mp = new MediaPlayer();
+            back.player = mp;
             try {
-                next.setSurface(surface);
-                next.setLooping(true);
+                mp.setSurface(back.surface);
+                mp.setLooping(loop);
                 // Clips are silent: Roxy's voice comes from the assistant.
-                next.setVolume(0f, 0f);
-                next.setOnVideoSizeChangedListener((mp, w, h) -> {
-                    videoWidth = w;
-                    videoHeight = h;
-                    crop();
+                mp.setVolume(0f, 0f);
+                mp.setOnVideoSizeChangedListener((p, w, h) -> {
+                    back.videoWidth = w;
+                    back.videoHeight = h;
+                    back.crop();
                 });
-                next.setOnPreparedListener(MediaPlayer::start);
-                next.setOnErrorListener((mp, what, extra) -> {
+                mp.setOnPreparedListener(p -> {
+                    p.start();
+                    // Some devices never report the first frame: fade in anyway after a moment.
+                    postDelayed(() -> {
+                        if (p == back.player && front != backIndex) reveal(backIndex);
+                    }, 600);
+                });
+                mp.setOnInfoListener((p, what, extra) -> {
+                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && p == back.player) reveal(backIndex);
+                    return false;
+                });
+                if (!loop) {
+                    mp.setOnCompletionListener(p -> {
+                        if (p == back.player && "idle".equals(group)) playIdle();
+                    });
+                }
+                mp.setOnErrorListener((p, what, extra) -> {
                     report("Could not play " + url + " (error " + what + ", " + extra + ")", true);
                     return true;
                 });
-                next.setDataSource(url);
-                next.prepareAsync();
-                player = next;
+                mp.setDataSource(url);
+                mp.prepareAsync();
             } catch (Exception e) {
-                next.release();
+                back.releasePlayer();
                 report("Could not open " + url + ": " + e.getMessage(), true);
             }
         }
 
-        /** Scales the video to fill the view, cropping the edges rather than letterboxing. */
-        private void crop() {
-            int w = video.getWidth(), h = video.getHeight();
-            if (w == 0 || h == 0 || videoWidth == 0 || videoHeight == 0) return;
-            float scale = Math.max((float) w / videoWidth, (float) h / videoHeight);
-            Matrix m = new Matrix();
-            m.setScale(videoWidth * scale / w, videoHeight * scale / h, w / 2f, h / 2f);
-            video.setTransform(m);
+        /** Fades the layer in over the showing one, then stops the old clip. */
+        private void reveal(int index) {
+            Layer shown = layers[index];
+            Layer old = layers[1 - index];
+            MediaPlayer oldPlayer = old.player;
+            front = index;
+            shown.view.animate().cancel();
+            shown.view.bringToFront();
+            if (subtitle != null) subtitle.bringToFront();
+            shown.view.setAlpha(0f);
+            shown.view.animate().alpha(1f).setDuration(FADE_MS).withEndAction(() -> {
+                // Only if no newer clip has started loading into the old layer meanwhile.
+                if (old.player == oldPlayer) {
+                    old.releasePlayer();
+                    old.view.setAlpha(0f);
+                }
+            }).start();
+        }
+
+        @Override protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            boolean now = visibility == VISIBLE;
+            if (now == visible) return;
+            visible = now;
+            if (!visible) {
+                // Off screen: stop decoding video until it shows again.
+                for (Layer layer : layers) {
+                    layer.pending = null;
+                    layer.releasePlayer();
+                }
+                group = null;
+            } else {
+                reload();
+            }
         }
 
         void release() {
-            if (player != null) {
-                player.release();
+            for (Layer layer : layers) {
+                layer.pending = null;
+                layer.releasePlayer();
+            }
+            group = null;
+        }
+
+        /** One video layer: a TextureView and the player drawing into it. */
+        private final class Layer implements TextureView.SurfaceTextureListener {
+            final TextureView view;
+            Surface surface;
+            MediaPlayer player;
+            Runnable pending;
+            int videoWidth;
+            int videoHeight;
+
+            Layer(Context context) {
+                view = new TextureView(context);
+                view.setSurfaceTextureListener(this);
+            }
+
+            void releasePlayer() {
+                if (player == null) return;
+                MediaPlayer p = player;
                 player = null;
+                try {
+                    p.release();
+                } catch (RuntimeException ignored) {
+                    // Already released.
+                }
             }
-            if (surface != null) {
-                surface.release();
-                surface = null;
+
+            /** Scales the video to fill the layer, cropping the edges rather than letterboxing. */
+            void crop() {
+                int w = view.getWidth(), h = view.getHeight();
+                if (w == 0 || h == 0 || videoWidth == 0 || videoHeight == 0) return;
+                float scale = Math.max((float) w / videoWidth, (float) h / videoHeight);
+                Matrix m = new Matrix();
+                m.setScale(videoWidth * scale / w, videoHeight * scale / h, w / 2f, h / 2f);
+                view.setTransform(m);
             }
-            playing = null;
+
+            @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+                surface = new Surface(texture);
+                Runnable run = pending;
+                pending = null;
+                if (run != null) run.run();
+            }
+
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) { crop(); }
+
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+                releasePlayer();
+                if (surface != null) {
+                    surface.release();
+                    surface = null;
+                }
+                return true;
+            }
+
+            @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
         }
-
-        @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
-            surface = new Surface(texture);
-            playing = null;
-            reload();
-        }
-
-        @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) { crop(); }
-
-        @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
-            release();
-            return true;
-        }
-
-        @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
     }
 }
