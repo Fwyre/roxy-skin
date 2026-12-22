@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "roxy-skin",
+  "name": "Roxy",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "minAndroidSdk": 24,
+  "minAppVersion": "2026.11.14",
+  "entryClass": "io.github.fyrewyre.roxyskin.RoxySkinPlugin",
+  "description": "Roxy's animated avatar as a Voice Satellite skin. Plays a video clip for each voice state.",
+  "author": "Fyrewyre",
+  "license": "Apache-2.0",
+  "capabilities": ["overlay", "host.read", "voice.skin", "voice.text"],
+  "settings": [
+    {
+      "key": "clipUrl",
+      "type": "string",
+      "title": "Clip folder URL",
+      "default": "http://192.168.0.187:8123/local/roxy/",
+      "group": "Clips",
+      "description": "Folder holding idle.mp4, listening.mp4, thinking.mp4 and speaking.mp4."
+    },
+    {
+      "key": "showCaptions",
+      "type": "boolean",
+      "title": "Show Roxy's answer as subtitles",
+      "default": true,
+      "group": "Clips"
+    }
+  ],
+  "groups": [
+    { "title": "Clips" }
+  ]
+}
