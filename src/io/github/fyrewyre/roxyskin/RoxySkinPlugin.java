@@ -208,8 +208,10 @@ public final class RoxySkinPlugin implements KioskPlugin {
 
     static AudioTrack buildChime() {
         int rate = 22050;
-        double[][] notes = {{880.0, 0.0, 0.09}, {1318.5, 0.11, 0.16}};
-        int total = (int) (rate * 0.30);
+        // A silent lead-in wakes HDMI and Bluetooth audio first, so the notes are not cut off.
+        double lead = 0.45;
+        double[][] notes = {{880.0, lead, 0.09}, {1318.5, lead + 0.11, 0.16}};
+        int total = (int) (rate * (lead + 0.30));
         short[] pcm = new short[total];
         for (double[] note : notes) {
             int start = (int) (note[1] * rate), len = (int) (note[2] * rate);
@@ -224,7 +226,7 @@ public final class RoxySkinPlugin implements KioskPlugin {
         }
         AudioTrack track = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build())
                 .setAudioFormat(new AudioFormat.Builder()
