@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "roxy-skin",
   "name": "Roxy",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "apiVersion": 1,
   "minAndroidSdk": 24,
   "minAppVersion": "2026.11.14",

@@ -2,7 +2,17 @@
 package io.github.fyrewyre.roxyskin;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
 import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.media.MediaPlayer;
@@ -254,6 +264,128 @@ public final class RoxySkinPlugin implements KioskPlugin {
         }
     }
 
+    /** The status shown along the top of the frame. */
+    static String labelFor(String state, boolean skin) {
+        if (!skin) return "ONLINE";
+        if ("listening".equals(state)) return "LISTENING";
+        if ("processing".equals(state)) return "THINKING";
+        if ("responding".equals(state)) return "SPEAKING";
+        return "ONLINE";
+    }
+
+    /**
+     * Roxy's HUD over the full-screen video: feathered dark edges, faint
+     * scanlines, a slow light sweep, glowing teal corner brackets and a status
+     * line with a pulsing dot. Redraws about 30 times a second while shown.
+     */
+    private final class HudView extends View {
+        private static final int TEAL = 0xFF19D3C5;
+        private final boolean skin;
+        private final float dp;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint scan = new Paint();
+        private final Path corners = new Path();
+        private Shader top, bottom, left, right;
+        private final long born = SystemClock.uptimeMillis();
+        private boolean shown = true;
+
+        HudView(Context context, KsTheme theme, boolean skin) {
+            super(context);
+            this.skin = skin;
+            dp = theme.px(100) / 100f;
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeCap(Paint.Cap.ROUND);
+            line.setStrokeJoin(Paint.Join.ROUND);
+            line.setColor(TEAL);
+            line.setStrokeWidth(2.5f * dp);
+            glow.setStyle(Paint.Style.STROKE);
+            glow.setStrokeCap(Paint.Cap.ROUND);
+            glow.setStrokeJoin(Paint.Join.ROUND);
+            glow.setColor(0x5519D3C5);
+            glow.setStrokeWidth(8f * dp);
+            text.setColor(TEAL);
+            text.setTextSize(13f * dp);
+            text.setLetterSpacing(0.3f);
+            text.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setShadowLayer(6f * dp, 0, 0, TEAL);
+            int step = Math.max(3, Math.round(3 * dp));
+            Bitmap b = Bitmap.createBitmap(1, step, Bitmap.Config.ARGB_8888);
+            b.setPixel(0, 0, 0x1419D3C5);
+            scan.setShader(new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            int dark = 0xF0040909, clear = 0x00040909;
+            float fx = w * 0.10f, fy = h * 0.07f;
+            top = new LinearGradient(0, 0, 0, fy, dark, clear, Shader.TileMode.CLAMP);
+            bottom = new LinearGradient(0, h, 0, h - fy * 1.6f, dark, clear, Shader.TileMode.CLAMP);
+            left = new LinearGradient(0, 0, fx, 0, dark, clear, Shader.TileMode.CLAMP);
+            right = new LinearGradient(w, 0, w - fx, 0, dark, clear, Shader.TileMode.CLAMP);
+            float in = 18 * dp, len = 40 * dp;
+            corners.reset();
+            corners.moveTo(in, in + len); corners.lineTo(in, in); corners.lineTo(in + len, in);
+            corners.moveTo(w - in - len, in); corners.lineTo(w - in, in); corners.lineTo(w - in, in + len);
+            corners.moveTo(in, h - in - len); corners.lineTo(in, h - in); corners.lineTo(in + len, h - in);
+            corners.moveTo(w - in - len, h - in); corners.lineTo(w - in, h - in); corners.lineTo(w - in, h - in - len);
+        }
+
+        @Override protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            shown = visibility == VISIBLE;
+            if (shown) invalidate();
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            if (w == 0 || h == 0 || top == null) return;
+            long t = SystemClock.uptimeMillis() - born;
+            // Feathered edges, so the video melts into the dark.
+            fill.setShader(top); c.drawRect(0, 0, w, h, fill);
+            fill.setShader(bottom); c.drawRect(0, 0, w, h, fill);
+            fill.setShader(left); c.drawRect(0, 0, w, h, fill);
+            fill.setShader(right); c.drawRect(0, 0, w, h, fill);
+            fill.setShader(null);
+            // Hologram scanlines.
+            c.drawRect(0, 0, w, h, scan);
+            // A slow band of light sweeping down every 7 seconds.
+            float phase = (t % 7000) / 7000f;
+            if (phase < 0.6f) {
+                float band = h * 0.22f;
+                float y = -band + (h + band) * (phase / 0.6f);
+                fill.setShader(new LinearGradient(0, y, 0, y + band,
+                        new int[] {0x0019D3C5, 0x1A19D3C5, 0x0019D3C5}, null, Shader.TileMode.CLAMP));
+                c.drawRect(0, y, w, y + band, fill);
+                fill.setShader(null);
+            }
+            // Glowing corner brackets and a faint edge line.
+            c.drawPath(corners, glow);
+            c.drawPath(corners, line);
+            fill.setColor(0x4019D3C5);
+            fill.setStyle(Paint.Style.STROKE);
+            fill.setStrokeWidth(1f * dp);
+            c.drawRect(0.5f * dp, 0.5f * dp, w - 0.5f * dp, h - 0.5f * dp, fill);
+            fill.setStyle(Paint.Style.FILL);
+            // Status line with a pulsing dot.
+            String label = labelFor(state, skin);
+            float cy = 32 * dp;
+            float tw = text.measureText(label);
+            float pulse = 0.35f + 0.65f * (float) Math.abs(Math.sin(t / 700.0));
+            fill.setColor(TEAL);
+            fill.setAlpha(Math.round(255 * pulse));
+            float dotX = w / 2f - tw / 2f - 12 * dp;
+            fill.setShadowLayer(6 * dp, 0, 0, TEAL);
+            c.drawCircle(dotX, cy - 4.5f * dp, 4 * dp, fill);
+            fill.clearShadowLayer();
+            fill.setAlpha(255);
+            c.drawText(label, w / 2f + 6 * dp, cy, text);
+            if (shown) postInvalidateDelayed(33);
+        }
+    }
+
     /**
      * Two stacked video layers. The next clip loads into the hidden layer and
      * fades in over the showing one once its first frame is drawn, so there is
@@ -263,6 +395,8 @@ public final class RoxySkinPlugin implements KioskPlugin {
         private final boolean skin;
         private final Layer[] layers = new Layer[2];
         private final TextView subtitle;
+        /** Roxy-style frame drawn over the video. Null when docked. */
+        private final HudView hud;
         private final Random random = new Random();
         /** The layer showing. */
         private int front = 0;
@@ -289,15 +423,31 @@ public final class RoxySkinPlugin implements KioskPlugin {
                 holder.addView(layers[i].view, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
             }
             layers[1].view.setAlpha(0f);
+            if (!docked) {
+                hud = new HudView(context, theme, skin);
+                addView(hud, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            } else {
+                hud = null;
+            }
             if (skin && !docked) {
                 subtitle = new TextView(context);
-                subtitle.setTextColor(Color.WHITE);
-                subtitle.setTextSize(26);
+                subtitle.setTextColor(0xFFE8FFFC);
+                subtitle.setTextSize(22);
+                subtitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                subtitle.setLetterSpacing(0.02f);
+                subtitle.setLineSpacing(0, 1.1f);
                 subtitle.setGravity(Gravity.CENTER);
-                subtitle.setShadowLayer(8, 0, 2, Color.BLACK);
-                int pad = theme.px(32);
-                subtitle.setPadding(pad, pad, pad, theme.px(64));
-                addView(subtitle, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+                subtitle.setShadowLayer(theme.px(6), 0, 0, 0x9919D3C5);
+                GradientDrawable box = new GradientDrawable();
+                box.setColor(0xD90A161A);
+                box.setCornerRadius(theme.px(16));
+                box.setStroke(theme.px(1), 0x7319D3C5);
+                subtitle.setBackground(box);
+                subtitle.setPadding(theme.px(22), theme.px(14), theme.px(22), theme.px(16));
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                lp.setMargins(theme.px(28), 0, theme.px(28), theme.px(72));
+                addView(subtitle, lp);
                 caption();
             } else {
                 subtitle = null;
@@ -403,6 +553,7 @@ public final class RoxySkinPlugin implements KioskPlugin {
             front = index;
             shown.view.animate().cancel();
             shown.view.bringToFront();
+            if (hud != null) hud.bringToFront();
             if (subtitle != null) subtitle.bringToFront();
             shown.view.setAlpha(0f);
             shown.view.animate().alpha(1f).setDuration(FADE_MS).withEndAction(() -> {

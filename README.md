@@ -24,3 +24,5 @@ Push this repository to GitHub, then publish a release (for example `v0.1.0`). T
 To build locally instead: install JDK 17+ and an Android SDK with `platforms;android-35` and `build-tools;35.0.0`, set `ANDROID_HOME`, then run `python3 tools/build.py`. The ZIP lands in `dist/`.
 
 Built from the Kiosk Satellite plugin SDK template (Apache-2.0).
+
+**The look:** full-screen clips get Roxy's HUD: feathered dark edges, faint scanlines, a slow light sweep, glowing teal corner brackets and a status line (LISTENING, THINKING, SPEAKING or ONLINE) with a pulsing dot. Subtitles sit in a dark frosted box with a teal edge.
