@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "roxy-skin",
   "name": "Roxy",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "apiVersion": 1,
   "minAndroidSdk": 24,
   "minAppVersion": "2026.11.14",
@@ -95,6 +95,14 @@
       "step": 5,
       "group": "Sound",
       "description": "How loud the wake chime is, as a share of the media volume (the same volume as Roxy's voice)."
+    },
+    {
+      "key": "keepAudioAwake",
+      "type": "boolean",
+      "title": "Keep TV audio awake",
+      "default": true,
+      "group": "Sound",
+      "description": "Plays silence on a loop so a TV or Bluetooth speaker never puts its audio to sleep. Stops the chime and the start of Roxy's replies being cut off."
     }
   ],
   "groups": [

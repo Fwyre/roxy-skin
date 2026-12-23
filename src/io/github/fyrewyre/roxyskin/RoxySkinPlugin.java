@@ -77,6 +77,9 @@ public final class RoxySkinPlugin implements KioskPlugin {
     private volatile float chimeVolume = 0.6f;
     /** The wake chime, built once on first use. */
     private AudioTrack chime;
+    private volatile boolean keepAudioAwake = true;
+    /** Plays silence on a loop so HDMI and Bluetooth audio never fall asleep. */
+    private AudioTrack keepAwake;
     private volatile String answer = "";
     /** The voice skin's view, if showing. */
     private volatile ClipView skinView;
@@ -89,6 +92,7 @@ public final class RoxySkinPlugin implements KioskPlugin {
         this.host = host;
         int current = ++generation;
         configure(settings);
+        applyKeepAwake();
         try {
             host.publishScreensaverView(SCREENSAVER_KEY, "Roxy", new ScreensaverFactory());
         } catch (UnsupportedOperationException | LinkageError olderHost) {
@@ -131,6 +135,12 @@ public final class RoxySkinPlugin implements KioskPlugin {
         chimeOn = !Boolean.FALSE.equals(settings.get("wakeChime"));
         Object vol = settings.get("chimeVolume");
         chimeVolume = vol instanceof Number ? Math.max(0f, Math.min(100f, ((Number) vol).floatValue())) / 100f : 0.6f;
+        boolean awake = !Boolean.FALSE.equals(settings.get("keepAudioAwake"));
+        if (awake != keepAudioAwake || chime == null) {
+            keepAudioAwake = awake;
+            releaseChime();
+        }
+        if (host != null) applyKeepAwake();
         ClipView skin = skinView;
         if (skin != null) skin.post(skin::restart);
         for (ClipView v : screensaverViews) v.post(v::restart);
@@ -182,21 +192,67 @@ public final class RoxySkinPlugin implements KioskPlugin {
         drawn = null;
         state = "idle";
         answer = "";
-        if (chime != null) {
-            try {
-                chime.release();
-            } catch (RuntimeException ignored) {
-                // Already released.
-            }
-            chime = null;
+        releaseChime();
+        stopKeepAwake();
+    }
+
+    private synchronized void releaseChime() {
+        if (chime == null) return;
+        try {
+            chime.release();
+        } catch (RuntimeException ignored) {
+            // Already released.
+        }
+        chime = null;
+    }
+
+    /** Starts or stops the silent loop to match the setting. */
+    private synchronized void applyKeepAwake() {
+        if (!keepAudioAwake) {
+            stopKeepAwake();
+            return;
+        }
+        if (keepAwake != null) return;
+        try {
+            int rate = 22050, frames = rate;
+            AudioTrack t = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(rate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build())
+                    .setBufferSizeInBytes(frames * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build();
+            t.write(new short[frames], 0, frames);
+            t.setLoopPoints(0, frames, -1);
+            t.play();
+            keepAwake = t;
+        } catch (RuntimeException e) {
+            report("Could not keep the TV audio awake: " + e.getMessage(), true);
         }
     }
 
+    private synchronized void stopKeepAwake() {
+        if (keepAwake == null) return;
+        try {
+            keepAwake.stop();
+            keepAwake.release();
+        } catch (RuntimeException ignored) {
+            // Already released.
+        }
+        keepAwake = null;
+    }
+
     /** A short rising two-note "bloop" the moment she starts listening, so you know when to talk. */
-    private void playChime() {
+    private synchronized void playChime() {
         if (!chimeOn || chimeVolume <= 0f) return;
         try {
-            if (chime == null) chime = buildChime();
+            if (chime == null) chime = buildChime(keepAudioAwake ? 0.03 : 0.45);
             chime.stop();
             chime.reloadStaticData();
             chime.setVolume(chimeVolume);
@@ -206,10 +262,9 @@ public final class RoxySkinPlugin implements KioskPlugin {
         }
     }
 
-    static AudioTrack buildChime() {
+    static AudioTrack buildChime(double lead) {
         int rate = 22050;
         // A silent lead-in wakes HDMI and Bluetooth audio first, so the notes are not cut off.
-        double lead = 0.45;
         double[][] notes = {{880.0, lead, 0.09}, {1318.5, lead + 0.11, 0.16}};
         int total = (int) (rate * (lead + 0.30));
         short[] pcm = new short[total];
