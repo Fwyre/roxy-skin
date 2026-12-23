@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "roxy-skin",
   "name": "Roxy",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "apiVersion": 1,
   "minAndroidSdk": 24,
   "minAppVersion": "2026.11.14",
@@ -24,7 +24,7 @@
       "title": "Clip folder URL",
       "default": "http://192.168.0.187/local/roxy/",
       "group": "Clips",
-      "description": "Folder holding the clips: idle.mp4 (or idle1.mp4, idle2.mp4...), listening.mp4, thinking.mp4 and speaking.mp4."
+      "description": "Folder holding the clips: idle, listening, thinking and speaking. With a count of 1 it uses name.mp4 (e.g. listening.mp4); above 1 it picks name1.mp4, name2.mp4... at random."
     },
     {
       "key": "idleCount",
@@ -36,6 +36,39 @@
       "step": 1,
       "group": "Clips",
       "description": "1 loops idle.mp4. More plays idle1.mp4, idle2.mp4 and so on in random order."
+    },
+    {
+      "key": "listeningCount",
+      "type": "number",
+      "title": "Number of listening clips",
+      "default": 1,
+      "min": 1,
+      "max": 99,
+      "step": 1,
+      "group": "Clips",
+      "description": "1 loops listening.mp4. More picks listening1.mp4, listening2.mp4 and so on at random, never the same one twice running."
+    },
+    {
+      "key": "thinkingCount",
+      "type": "number",
+      "title": "Number of thinking clips",
+      "default": 1,
+      "min": 1,
+      "max": 99,
+      "step": 1,
+      "group": "Clips",
+      "description": "1 loops thinking.mp4. More picks thinking1.mp4, thinking2.mp4 and so on at random, never the same one twice running."
+    },
+    {
+      "key": "speakingCount",
+      "type": "number",
+      "title": "Number of speaking clips",
+      "default": 1,
+      "min": 1,
+      "max": 99,
+      "step": 1,
+      "group": "Clips",
+      "description": "1 loops speaking.mp4. More picks speaking1.mp4, speaking2.mp4 and so on at random, never the same one twice running."
     },
     {
       "key": "showCaptions",

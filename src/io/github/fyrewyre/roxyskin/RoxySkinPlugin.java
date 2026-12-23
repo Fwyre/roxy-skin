@@ -56,6 +56,9 @@ public final class RoxySkinPlugin implements KioskPlugin {
     private volatile String clipUrl = DEFAULT_URL;
     private volatile boolean captions = true;
     private volatile int idleCount = 1;
+    private volatile int listeningCount = 1;
+    private volatile int thinkingCount = 1;
+    private volatile int speakingCount = 1;
     private volatile String state = "idle";
     private volatile String answer = "";
     /** The voice skin's view, if showing. */
@@ -104,11 +107,25 @@ public final class RoxySkinPlugin implements KioskPlugin {
         if (!next.endsWith("/")) next += "/";
         clipUrl = next;
         captions = !Boolean.FALSE.equals(settings.get("showCaptions"));
-        Object count = settings.get("idleCount");
-        idleCount = count instanceof Number ? Math.max(1, Math.min(99, ((Number) count).intValue())) : 1;
+        idleCount = count(settings.get("idleCount"));
+        listeningCount = count(settings.get("listeningCount"));
+        thinkingCount = count(settings.get("thinkingCount"));
+        speakingCount = count(settings.get("speakingCount"));
         ClipView skin = skinView;
         if (skin != null) skin.post(skin::restart);
         for (ClipView v : screensaverViews) v.post(v::restart);
+    }
+
+    private static int count(Object value) {
+        return value instanceof Number ? Math.max(1, Math.min(99, ((Number) value).intValue())) : 1;
+    }
+
+    /** How many clips the group has: 1 means name.mp4, more means name1.mp4, name2.mp4... */
+    private int countFor(String group) {
+        if ("listening".equals(group)) return listeningCount;
+        if ("thinking".equals(group)) return thinkingCount;
+        if ("speaking".equals(group)) return speakingCount;
+        return idleCount;
     }
 
     @Override public void execute(String command, Map<String, Object> arguments) {}
@@ -251,7 +268,8 @@ public final class RoxySkinPlugin implements KioskPlugin {
         private int front = 0;
         /** The clip group playing: idle, listening, thinking or speaking. Null for none. */
         private String group;
-        private int lastIdle;
+        /** The last clip number played in each group, so the same one never plays twice running. */
+        private final java.util.HashMap<String, Integer> lastPick = new java.util.HashMap<>();
         private boolean visible = true;
 
         ClipView(Context context, KsTheme theme, boolean skin, boolean docked) {
@@ -305,28 +323,24 @@ public final class RoxySkinPlugin implements KioskPlugin {
             if (!visible) return;
             String want = skin ? clipFor(state) : "idle";
             if (want.equals(group)) return;
-            if ("idle".equals(want)) {
-                playIdle();
-            } else {
-                group = want;
-                play(want, true);
-            }
+            playGroup(want);
         }
 
-        /** One idle clip loops, or several play in random order, never the same twice running. */
-        private void playIdle() {
-            group = "idle";
-            int count = idleCount;
+        /** One clip loops, or several play in random order, never the same twice running. */
+        private void playGroup(String name) {
+            group = name;
+            int count = countFor(name);
             if (count <= 1) {
-                play("idle", true);
+                play(name, true);
                 return;
             }
+            Integer last = lastPick.get(name);
             int pick;
             do {
                 pick = 1 + random.nextInt(count);
-            } while (pick == lastIdle);
-            lastIdle = pick;
-            play("idle" + pick, false);
+            } while (last != null && pick == last);
+            lastPick.put(name, pick);
+            play(name + pick, false);
         }
 
         private void play(String name, boolean loop) {
@@ -365,7 +379,8 @@ public final class RoxySkinPlugin implements KioskPlugin {
                 });
                 if (!loop) {
                     mp.setOnCompletionListener(p -> {
-                        if (p == back.player && "idle".equals(group)) playIdle();
+                        String g = group;
+                        if (p == back.player && g != null && name.startsWith(g)) playGroup(g);
                     });
                 }
                 mp.setOnErrorListener((p, what, extra) -> {

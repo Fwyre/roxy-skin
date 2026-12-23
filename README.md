@@ -13,6 +13,8 @@ Shows Roxy's avatar while you talk to the assistant. Each Voice Satellite state 
 
 **Several idle clips:** set **Number of idle clips** to how many you have and name them `idle1.mp4`, `idle2.mp4` and so on. They play in random order, never the same one twice running. Clips crossfade into each other.
 
+**Several clips for the other states:** the same works for listening, thinking and speaking. Set **Number of listening clips** (and so on) and name them `listening1.mp4`, `listening2.mp4`... One is picked at random each time she changes state.
+
 Clips are streamed from the **Clip folder URL** setting, by default `http://192.168.0.187/local/roxy/` (Home Assistant's `config/www/roxy/` folder). Use H.264 MP4s. Their sound is muted.
 
 ## Build
