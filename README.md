@@ -26,3 +26,5 @@ To build locally instead: install JDK 17+ and an Android SDK with `platforms;and
 Built from the Kiosk Satellite plugin SDK template (Apache-2.0).
 
 **The look:** full-screen clips get Roxy's HUD: feathered dark edges, faint scanlines, a slow light sweep, glowing teal corner brackets and a status line (LISTENING, THINKING, SPEAKING or ONLINE) with a pulsing dot. Subtitles sit in a dark frosted box with a teal edge.
+
+**Wake chime:** a short rising two-note chime plays the moment she starts listening, so you know when to talk. Turn it off or set its volume under Sound.

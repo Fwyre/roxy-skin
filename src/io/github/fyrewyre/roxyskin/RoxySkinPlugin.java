@@ -15,6 +15,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.media.MediaPlayer;
 import android.view.Gravity;
 import android.view.Surface;
@@ -70,6 +73,10 @@ public final class RoxySkinPlugin implements KioskPlugin {
     private volatile int thinkingCount = 1;
     private volatile int speakingCount = 1;
     private volatile String state = "idle";
+    private volatile boolean chimeOn = true;
+    private volatile float chimeVolume = 0.6f;
+    /** The wake chime, built once on first use. */
+    private AudioTrack chime;
     private volatile String answer = "";
     /** The voice skin's view, if showing. */
     private volatile ClipView skinView;
@@ -121,6 +128,9 @@ public final class RoxySkinPlugin implements KioskPlugin {
         listeningCount = count(settings.get("listeningCount"));
         thinkingCount = count(settings.get("thinkingCount"));
         speakingCount = count(settings.get("speakingCount"));
+        chimeOn = !Boolean.FALSE.equals(settings.get("wakeChime"));
+        Object vol = settings.get("chimeVolume");
+        chimeVolume = vol instanceof Number ? Math.max(0f, Math.min(100f, ((Number) vol).floatValue())) / 100f : 0.6f;
         ClipView skin = skinView;
         if (skin != null) skin.post(skin::restart);
         for (ClipView v : screensaverViews) v.post(v::restart);
@@ -172,10 +182,67 @@ public final class RoxySkinPlugin implements KioskPlugin {
         drawn = null;
         state = "idle";
         answer = "";
+        if (chime != null) {
+            try {
+                chime.release();
+            } catch (RuntimeException ignored) {
+                // Already released.
+            }
+            chime = null;
+        }
+    }
+
+    /** A short rising two-note "bloop" the moment she starts listening, so you know when to talk. */
+    private void playChime() {
+        if (!chimeOn || chimeVolume <= 0f) return;
+        try {
+            if (chime == null) chime = buildChime();
+            chime.stop();
+            chime.reloadStaticData();
+            chime.setVolume(chimeVolume);
+            chime.play();
+        } catch (RuntimeException e) {
+            report("Could not play the wake chime: " + e.getMessage(), true);
+        }
+    }
+
+    static AudioTrack buildChime() {
+        int rate = 22050;
+        double[][] notes = {{880.0, 0.0, 0.09}, {1318.5, 0.11, 0.16}};
+        int total = (int) (rate * 0.30);
+        short[] pcm = new short[total];
+        for (double[] note : notes) {
+            int start = (int) (note[1] * rate), len = (int) (note[2] * rate);
+            for (int i = 0; i < len && start + i < total; i++) {
+                double t = i / (double) rate;
+                double attack = Math.min(1.0, t / 0.006);
+                double env = attack * Math.exp(-t * 18.0);
+                double v = Math.sin(2 * Math.PI * note[0] * t) + 0.25 * Math.sin(4 * Math.PI * note[0] * t);
+                int sample = pcm[start + i] + (int) (v * env * 0.55 * Short.MAX_VALUE / 1.25);
+                pcm[start + i] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, sample));
+            }
+        }
+        AudioTrack track = new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build())
+                .setAudioFormat(new AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(rate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build())
+                .setBufferSizeInBytes(total * 2)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build();
+        track.write(pcm, 0, total);
+        return track;
     }
 
     private void setState(String next) {
+        String before = state;
         state = next == null ? "idle" : next;
+        if (selected && "listening".equals(state) && !"listening".equals(before)) playChime();
         ClipView skin = skinView;
         if (skin != null) skin.post(skin::reload);
     }
